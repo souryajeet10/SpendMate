@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidCurrency(code) {
+      return code is string && code.size() == 3 && code.matches('^[A-Z]{3}$');
+    }
+
+    function isValidIsoDate(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidCategory(cat) {
+      return cat is string && cat.size() >= 1 && cat.size() <= 40 && cat in [
+        'Food & Dining',
+        'Groceries',
+        'Transport',
+        'Housing & Utilities',
+        'Shopping',
+        'Entertainment',
+        'Health & Wellness',
+        'Travel',
+        'Subscriptions',
+        'Other'
+      ];
+    }
+
+    // Pillar 2: Validation Blueprint for UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'baseCurrency',
+          'monthlyBudget',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'baseCurrency',
+          'monthlyBudget',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && isValidCurrency(data.baseCurrency)
+        && (data.monthlyBudget is int || data.monthlyBudget is float)
+        && data.monthlyBudget >= 0
+        && data.monthlyBudget <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for SpendEntry
+    function isValidSpendEntry(data, userId, spendId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'rawInput',
+          'merchant',
+          'description',
+          'amount',
+          'currency',
+          'amountInBase',
+          'baseCurrency',
+          'category',
+          'spentDate',
+          'aiParsed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'rawInput',
+          'merchant',
+          'description',
+          'amount',
+          'currency',
+          'amountInBase',
+          'baseCurrency',
+          'category',
+          'spentDate',
+          'aiParsed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.id == spendId
+        && data.userId is string
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.rawInput is string
+        && data.rawInput.size() >= 1
+        && data.rawInput.size() <= 500
+        && data.merchant is string
+        && data.merchant.size() >= 1
+        && data.merchant.size() <= 100
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 240
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0
+        && data.amount <= 100000000
+        && isValidCurrency(data.currency)
+        && (data.amountInBase is int || data.amountInBase is float)
+        && data.amountInBase > 0
+        && data.amountInBase <= 1000000000
+        && isValidCurrency(data.baseCurrency)
+        && isValidCategory(data.category)
+        && isValidIsoDate(data.spentDate)
+        && data.aiParsed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User profile (PII-isolated, owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'baseCurrency',
+          'monthlyBudget',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Nested Spend Ledger (Master Gate synced to parent /users/{userId})
+      match /spends/{spendId} {
+        allow get: if isValidId(userId) && isValidId(spendId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(spendId)
+          && isOwner(userId)
+          && isValidSpendEntry(incoming(), userId, spendId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(spendId)
+          && isOwner(userId)
+          && isValidSpendEntry(incoming(), userId, spendId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'merchant',
+            'description',
+            'amount',
+            'currency',
+            'amountInBase',
+            'baseCurrency',
+            'category',
+            'spentDate',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(spendId) && isOwner(userId);
+      }
+    }
+  }
+}

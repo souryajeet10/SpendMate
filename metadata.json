@@ -1,0 +1,6 @@
+{
+  "name": "Spend Mate",
+  "description": "Natural-language spend tracking workspace powered by AI conversion and smart expense categorization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

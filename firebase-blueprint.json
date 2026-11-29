@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account preferences, base currency, and monthly spend budget.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "baseCurrency": {
+          "type": "string",
+          "description": "ISO 4217 three-letter base currency code.",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "monthlyBudget": {
+          "type": "number",
+          "description": "Target monthly spend budget in the user's base currency."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "baseCurrency",
+        "monthlyBudget",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpendEntry": {
+      "title": "SpendEntry",
+      "description": "Structured expense record converted and categorized from natural language or manual input.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document ID for the spend entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rawInput": {
+          "type": "string",
+          "description": "Original natural-language spend text entered by the user.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "merchant": {
+          "type": "string",
+          "description": "Merchant or payee name extracted from the entry.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Concise human-readable description of the expense.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "amount": {
+          "type": "number",
+          "description": "Original spend amount in the source currency."
+        },
+        "currency": {
+          "type": "string",
+          "description": "ISO 4217 three-letter currency code of the original spend.",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "amountInBase": {
+          "type": "number",
+          "description": "Converted spend amount in the user's base currency."
+        },
+        "baseCurrency": {
+          "type": "string",
+          "description": "ISO 4217 three-letter base currency code used at conversion time.",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Normalized expense category.",
+          "minLength": 1,
+          "maxLength": 40,
+          "enum": [
+            "Food & Dining",
+            "Groceries",
+            "Transport",
+            "Housing & Utilities",
+            "Shopping",
+            "Entertainment",
+            "Health & Wellness",
+            "Travel",
+            "Subscriptions",
+            "Other"
+          ]
+        },
+        "spentDate": {
+          "type": "string",
+          "description": "ISO calendar date (YYYY-MM-DD) when the expense occurred.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "aiParsed": {
+          "type": "boolean",
+          "description": "Whether the record was parsed via Gemini AI."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when spend was logged."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when spend was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "rawInput",
+        "merchant",
+        "description",
+        "amount",
+        "currency",
+        "amountInBase",
+        "baseCurrency",
+        "category",
+        "spentDate",
+        "aiParsed",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile containing preferences, base currency, monthly budget, and email."
+    },
+    "/users/{userId}/spends/{spendId}": {
+      "schema": { "$ref": "#/entities/SpendEntry" },
+      "description": "Owner-only expense ledger entries nested under the owner's user document."
+    }
+  }
+}
