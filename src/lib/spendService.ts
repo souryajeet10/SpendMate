@@ -14,8 +14,13 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import type { SpendCategory } from './categories';
-import { BLUEPRINT_LIMITS, buildValidatedSpendPayload, normalizeCurrency, sanitizeText } from './validation';
+import { isEntryType, type EntryType, type SpendCategory } from './categories';
+import {
+  BLUEPRINT_LIMITS,
+  buildValidatedSpendPayload,
+  normalizeCurrency,
+  sanitizeText,
+} from './validation';
 
 export interface UserProfile {
   uid: string;
@@ -30,6 +35,7 @@ export interface UserProfile {
 export interface SpendEntry {
   id: string;
   userId: string;
+  entryType: EntryType;
   rawInput: string;
   merchant: string;
   description: string;
@@ -45,6 +51,7 @@ export interface SpendEntry {
 }
 
 export interface ParsedSpendDraft {
+  entryType: EntryType;
   merchant: string;
   description: string;
   amount: number;
@@ -90,9 +97,9 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const profilePayload = {
     uid: user.uid,
     displayName: sanitizeText(
-      user.displayName || user.email?.split('@')[0] || 'Spend Mate User',
+      user.displayName || user.email?.split('@')[0] || 'SpendMate User',
       BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
-      'Spend Mate User'
+      'SpendMate User'
     ),
     email: sanitizeText(user.email || 'user@example.com', BLUEPRINT_LIMITS.EMAIL_MAX, 'user@example.com'),
     baseCurrency: 'INR',
@@ -157,7 +164,7 @@ export async function updateUserPreferences(
 
   try {
     await updateDoc(ref, {
-      displayName: sanitizeText(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX, 'Spend Mate User'),
+      displayName: sanitizeText(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX, 'SpendMate User'),
       baseCurrency: normalizeCurrency(updates.baseCurrency, 'INR'),
       monthlyBudget: safeBudget,
       updatedAt: serverTimestamp(),
@@ -178,7 +185,16 @@ export function subscribeSpends(
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs.map((d) => d.data() as SpendEntry);
+      const items = snapshot.docs.map((d) => {
+        const raw = d.data() as Partial<SpendEntry>;
+        return {
+          ...(raw as SpendEntry),
+          entryType:
+            typeof raw.entryType === 'string' && isEntryType(raw.entryType)
+              ? raw.entryType
+              : 'expense',
+        };
+      });
       items.sort((a, b) => {
         if (a.spentDate !== b.spentDate) {
           return b.spentDate.localeCompare(a.spentDate);
@@ -217,6 +233,7 @@ export async function createSpendsBatch(
       {
         id,
         userId: uid,
+        entryType: draft.entryType || 'expense',
         rawInput: rawInput || draft.description,
         merchant: draft.merchant,
         description: draft.description,
@@ -250,6 +267,7 @@ export async function updateSpendEntry(
   uid: string,
   existing: SpendEntry,
   updates: {
+    entryType: EntryType;
     merchant: string;
     description: string;
     amount: number;
@@ -266,6 +284,7 @@ export async function updateSpendEntry(
     {
       id: existing.id,
       userId: uid,
+      entryType: updates.entryType,
       rawInput: existing.rawInput,
       merchant: updates.merchant,
       description: updates.description,
@@ -283,6 +302,7 @@ export async function updateSpendEntry(
   const ref = doc(db, 'users', uid, 'spends', existing.id);
   try {
     await updateDoc(ref, {
+      entryType: validated.entryType,
       merchant: validated.merchant,
       description: validated.description,
       amount: validated.amount,

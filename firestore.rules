@@ -40,6 +40,14 @@ service cloud.firestore {
       return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    function isValidEntryType(entryType) {
+      return entryType is string && entryType.size() >= 6 && entryType.size() <= 10 && entryType in [
+        'expense',
+        'refund',
+        'income'
+      ];
+    }
+
     function isValidCategory(cat) {
       return cat is string && cat.size() >= 1 && cat.size() <= 40 && cat in [
         'Food & Dining',
@@ -51,6 +59,11 @@ service cloud.firestore {
         'Health & Wellness',
         'Travel',
         'Subscriptions',
+        'Salary & Wages',
+        'Freelance & Business',
+        'Investments & Interest',
+        'Cashback & Refunds',
+        'Gifts & Transfers',
         'Other'
       ];
     }
@@ -94,11 +107,12 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Pillar 2: Validation Blueprint for SpendEntry
+    // Pillar 2: Validation Blueprint for SpendEntry (Expense / Refund / Income)
     function isValidSpendEntry(data, userId, spendId) {
       return data.keys().hasAll([
           'id',
           'userId',
+          'entryType',
           'rawInput',
           'merchant',
           'description',
@@ -115,6 +129,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id',
           'userId',
+          'entryType',
           'rawInput',
           'merchant',
           'description',
@@ -137,6 +152,7 @@ service cloud.firestore {
         && data.userId.size() <= 128
         && data.userId == userId
         && data.userId == request.auth.uid
+        && isValidEntryType(data.entryType)
         && data.rawInput is string
         && data.rawInput.size() >= 1
         && data.rawInput.size() <= 500
@@ -187,7 +203,7 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Nested Spend Ledger (Master Gate synced to parent /users/{userId})
+      // Nested Spend / Refund / Income Ledger (Master Gate synced to parent /users/{userId})
       match /spends/{spendId} {
         allow get: if isValidId(userId) && isValidId(spendId) && isOwner(userId);
         allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
@@ -210,6 +226,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
+            'entryType',
             'merchant',
             'description',
             'amount',

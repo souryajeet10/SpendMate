@@ -5,7 +5,7 @@
 1. **Identity & PII Isolation**: A `UserProfile` at `/users/{userId}` stores the owner's `email`. Only the authenticated, email-verified user whose `request.auth.uid == userId` may `get`, `create`, or `update` their own profile. Blanket `list` on `/users` is denied.
 2. **Master Gate Ownership**: A `SpendEntry` at `/users/{userId}/spends/{spendId}` belongs strictly to the parent `/users/{userId}` document. On `create`, the parent `/users/{userId}` document MUST exist (`exists(...)`), `userId` in the payload MUST equal `request.auth.uid`, and `id` in the payload MUST equal `{spendId}`.
 3. **Immutability & Temporal Integrity**: `uid`/`userId` and `createdAt` are immutable after creation. Both `createdAt` and `updatedAt` must strictly equal `request.time`.
-4. **Strict Key & Value Bounds**: Every write validates exact key sets (`hasAll` + `hasOnly` on create; `affectedKeys().hasOnly(...)` on update), strict types, positive finite amounts (`amount > 0`, `amountInBase > 0`), 3-letter uppercase currency codes (`^[A-Z]{3}$`), valid ISO dates (`^\\d{4}-\\d{2}-\\d{2}$`), and bounded string lengths matching `firebase-blueprint.json`.
+4. **Strict Key & Value Bounds**: Every write validates exact key sets (`hasAll` + `hasOnly` on create; `affectedKeys().hasOnly(...)` on update), strict types, valid `entryType` (`expense`, `refund`, or `income`), positive finite amounts (`amount > 0`, `amountInBase > 0`), 3-letter uppercase currency codes (`^[A-Z]{3}$`), valid ISO dates (`^\\d{4}-\\d{2}-\\d{2}$`), and bounded string lengths matching `firebase-blueprint.json`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 

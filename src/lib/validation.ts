@@ -1,4 +1,9 @@
-import { isSpendCategory, type SpendCategory } from './categories';
+import {
+  isEntryType,
+  isSpendCategory,
+  type EntryType,
+  type SpendCategory,
+} from './categories';
 
 /**
  * Verbatim validation constants synchronized with firebase-blueprint.json & firestore.rules
@@ -20,6 +25,7 @@ export const BLUEPRINT_LIMITS = {
 export interface ValidatedSpendPayload {
   id: string;
   userId: string;
+  entryType: EntryType;
   rawInput: string;
   merchant: string;
   description: string;
@@ -50,11 +56,11 @@ export function normalizeIsoDate(value: string, fallbackDate: string): string {
 
 export function normalizePositiveAmount(value: number, max: number): number {
   if (!Number.isFinite(value) || value <= 0) {
-    throw new Error('Spend amount must be greater than zero.');
+    throw new Error('Amount must be greater than zero.');
   }
   const rounded = Math.round(value * 100) / 100;
   if (rounded <= 0) {
-    throw new Error('Spend amount must be at least 0.01.');
+    throw new Error('Amount must be at least 0.01.');
   }
   return Math.min(rounded, max);
 }
@@ -63,6 +69,7 @@ export function buildValidatedSpendPayload(
   input: {
     id: string;
     userId: string;
+    entryType: string;
     rawInput: string;
     merchant: string;
     description: string;
@@ -77,20 +84,22 @@ export function buildValidatedSpendPayload(
   todayIso: string
 ): ValidatedSpendPayload {
   if (!BLUEPRINT_LIMITS.ID_PATTERN.test(input.id) || input.id.length > BLUEPRINT_LIMITS.ID_MAX) {
-    throw new Error('Invalid spend entry identifier.');
+    throw new Error('Invalid entry identifier.');
   }
   if (!BLUEPRINT_LIMITS.ID_PATTERN.test(input.userId) || input.userId.length > BLUEPRINT_LIMITS.ID_MAX) {
     throw new Error('Invalid user identifier.');
   }
 
+  const entryType: EntryType = isEntryType(input.entryType) ? input.entryType : 'expense';
   const category: SpendCategory = isSpendCategory(input.category) ? input.category : 'Other';
 
   return {
     id: input.id,
     userId: input.userId,
-    rawInput: sanitizeText(input.rawInput, BLUEPRINT_LIMITS.RAW_INPUT_MAX, 'Expense entry'),
-    merchant: sanitizeText(input.merchant, BLUEPRINT_LIMITS.MERCHANT_MAX, 'Merchant'),
-    description: sanitizeText(input.description, BLUEPRINT_LIMITS.DESCRIPTION_MAX, 'Expense'),
+    entryType,
+    rawInput: sanitizeText(input.rawInput, BLUEPRINT_LIMITS.RAW_INPUT_MAX, 'Ledger entry'),
+    merchant: sanitizeText(input.merchant, BLUEPRINT_LIMITS.MERCHANT_MAX, 'Counterparty'),
+    description: sanitizeText(input.description, BLUEPRINT_LIMITS.DESCRIPTION_MAX, 'Transaction'),
     amount: normalizePositiveAmount(input.amount, BLUEPRINT_LIMITS.AMOUNT_MAX),
     currency: normalizeCurrency(input.currency, 'INR'),
     amountInBase: normalizePositiveAmount(input.amountInBase, BLUEPRINT_LIMITS.BASE_AMOUNT_MAX),

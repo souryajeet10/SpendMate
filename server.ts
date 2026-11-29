@@ -9,6 +9,8 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
+const ALLOWED_ENTRY_TYPES = ['expense', 'refund', 'income'] as const;
+
 const ALLOWED_CATEGORIES = [
   'Food & Dining',
   'Groceries',
@@ -19,6 +21,11 @@ const ALLOWED_CATEGORIES = [
   'Health & Wellness',
   'Travel',
   'Subscriptions',
+  'Salary & Wages',
+  'Freelance & Business',
+  'Investments & Interest',
+  'Cashback & Refunds',
+  'Gifts & Transfers',
   'Other',
 ] as const;
 
@@ -68,7 +75,7 @@ async function createServer() {
       };
 
       if (typeof text !== 'string' || !text.trim()) {
-        res.status(400).json({ error: 'Please enter a spend description to convert.' });
+        res.status(400).json({ error: 'Please enter a transaction note to convert.' });
         return;
       }
 
@@ -80,19 +87,23 @@ async function createServer() {
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `Convert this natural-language spend note into structured expense entries.\nToday's local date: ${todayIso}\nUser's base ledger currency: ${targetCurrency}\nInput text: "${rawText}"`,
+        contents: `Convert this natural-language money note into structured ledger entries (expenses, refunds, or income).\nToday's local date: ${todayIso}\nUser's base ledger currency: ${targetCurrency}\nInput text: "${rawText}"`,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction: [
-            'You are SpendMate, a precise Indian personal finance expense parser.',
-            'Extract one or more distinct expenses from the user text.',
+            'You are SpendMate, a precise Indian personal finance parser handling expenses, refunds, and income.',
+            'Extract one or more distinct financial entries from the user text.',
+            `Classify each item's entryType as EXACTLY one of: ${ALLOWED_ENTRY_TYPES.join(', ')}.`,
+            '- Use "income" for money received/earned: salary, stipend, freelance payment, client invoice, bonus, dividend, interest, rent received, pocket money, or UPI transfer received.',
+            '- Use "refund" for money returned/credited back: order refund, cancelled ticket/order, cashback, merchant return, reimbursement, or reversal (e.g. Zomato refund, Amazon return, GPay cashback, IRCTC cancellation refund). For refunds, categorize under the original spend category (e.g. Shopping, Travel, Food & Dining) OR "Cashback & Refunds" when it is general cashback/reward.',
+            '- Use "expense" for money spent/paid.',
             `Allowed categories (use EXACTLY one of these strings): ${ALLOWED_CATEGORIES.join(', ')}.`,
             'Detect the source currency from symbols, words, or Indian shorthand (₹, Rs, Rs., INR, rupees, k for thousands like 1.5k = 1500, lakh = 100000, $, USD, €, EUR, £, GBP, AED, SGD). If no currency is mentioned, assume the user base ledger currency (default INR).',
-            'Understand Indian merchants and daily spends accurately: Swiggy, Zomato, Chai Point, Blue Tokai, Third Wave, Haldiram -> Food & Dining; Blinkit, Zepto, Instamart, BigBasket, DMart, Mother Dairy -> Groceries; Uber, Ola, Rapido, Namma Yatri, Metro, DMRC, Auto, FASTag, IndianOil -> Transport; Jio, Airtel, Vi, BESCOM, MSEDCL, Tata Power, Indane, Rent, Maid -> Housing & Utilities; Flipkart, Amazon, Myntra, Ajio, Nykaa, Croma -> Shopping; BookMyShow, PVR, INOX -> Entertainment; 1mg, PharmEasy, Apollo, Cult.fit -> Health & Wellness; IRCTC, IndiGo, Air India, MakeMyTrip, RedBus -> Travel; Netflix, Hotstar, JioCinema, Spotify, YouTube Premium -> Subscriptions.',
+            'Understand Indian merchants and financial context accurately: Swiggy, Zomato, Chai Point, Blue Tokai -> Food & Dining; Blinkit, Zepto, Instamart, BigBasket, DMart -> Groceries; Uber, Ola, Rapido, Metro, DMRC, Auto, FASTag -> Transport; Jio, Airtel, Vi, BESCOM, Rent, Maid -> Housing & Utilities; Flipkart, Amazon, Myntra, Ajio, Nykaa, Croma -> Shopping; BookMyShow, PVR -> Entertainment; 1mg, PharmEasy, Apollo, Cult.fit -> Health & Wellness; IRCTC, IndiGo, Air India, MakeMyTrip, RedBus -> Travel; Netflix, Hotstar, JioCinema, Spotify -> Subscriptions; Salary, Stipend, Payroll -> Salary & Wages; Freelance, Client, Consulting -> Freelance & Business; Dividend, FD interest, Mutual Fund -> Investments & Interest; Cashback, Reward -> Cashback & Refunds; Gift, Friend UPI -> Gifts & Transfers.',
             'If source currency differs from the user base ledger currency, convert amountInBase using realistic current market FX rates (e.g. USD/EUR/GBP/AED to INR) and mention the approximate FX rate in conversionNote.',
             'If source currency matches the base ledger currency, set amountInBase equal to amount.',
             'Resolve relative dates like "yesterday", "kal", "last Friday", or "on Nov 20" relative to Today\'s local date in YYYY-MM-DD format. Default to Today\'s local date when unspecified.',
-            'Keep merchant under 100 chars and description under 240 chars. Do not invent expenses that are not present in the input.',
+            'Keep merchant/source under 100 chars and description under 240 chars. Always return positive numbers for amount and amountInBase. Do not invent entries not present in the input.',
             'If no monetary amount can be reasonably found in the text, return an empty items array and explain what is missing in overallSummary.',
           ].join(' '),
           responseMimeType: 'application/json',
@@ -104,17 +115,21 @@ async function createServer() {
                 items: {
                   type: Type.OBJECT,
                   properties: {
+                    entryType: {
+                      type: Type.STRING,
+                      description: 'Must be expense, refund, or income.',
+                    },
                     merchant: {
                       type: Type.STRING,
-                      description: 'Short merchant, store, or payee name.',
+                      description: 'Short merchant, store, employer, or payer name.',
                     },
                     description: {
                       type: Type.STRING,
-                      description: 'Clean summary of what was purchased.',
+                      description: 'Clean summary of the transaction.',
                     },
                     amount: {
                       type: Type.NUMBER,
-                      description: 'Numeric amount in the original currency.',
+                      description: 'Positive numeric amount in the original currency.',
                     },
                     currency: {
                       type: Type.STRING,
@@ -122,11 +137,11 @@ async function createServer() {
                     },
                     amountInBase: {
                       type: Type.NUMBER,
-                      description: 'Converted numeric amount in the user base currency.',
+                      description: 'Converted positive numeric amount in the user base currency.',
                     },
                     category: {
                       type: Type.STRING,
-                      description: 'One of the allowed expense categories.',
+                      description: 'One of the allowed ledger categories.',
                     },
                     spentDate: {
                       type: Type.STRING,
@@ -134,10 +149,11 @@ async function createServer() {
                     },
                     conversionNote: {
                       type: Type.STRING,
-                      description: 'Short note on FX conversion or categorization rationale.',
+                      description: 'Short note on FX conversion, entry type, or categorization.',
                     },
                   },
                   required: [
+                    'entryType',
                     'merchant',
                     'description',
                     'amount',
@@ -151,7 +167,7 @@ async function createServer() {
               },
               overallSummary: {
                 type: Type.STRING,
-                description: 'One concise sentence summarizing the parsed spend items.',
+                description: 'One concise sentence summarizing the parsed entries.',
               },
             },
             required: ['items', 'overallSummary'],
@@ -179,13 +195,19 @@ async function createServer() {
                 ? Math.round(baseNum * 100) / 100
                 : Math.round(amountNum * 100) / 100;
 
+          const typeRaw = typeof item.entryType === 'string' ? item.entryType.trim().toLowerCase() : 'expense';
+          const entryType = (ALLOWED_ENTRY_TYPES as readonly string[]).includes(typeRaw)
+            ? typeRaw
+            : 'expense';
+
           const categoryRaw = typeof item.category === 'string' ? item.category.trim() : 'Other';
           const category = (ALLOWED_CATEGORIES as readonly string[]).includes(categoryRaw)
             ? categoryRaw
             : 'Other';
 
           return {
-            merchant: clampString(item.merchant, 100, 'Expense'),
+            entryType,
+            merchant: clampString(item.merchant, 100, 'Transaction'),
             description: clampString(item.description, 240, rawText.slice(0, 120)),
             amount: Math.round(amountNum * 100) / 100,
             currency,
@@ -204,13 +226,13 @@ async function createServer() {
           parsed.overallSummary,
           240,
           sanitizedItems.length > 0
-            ? `Parsed ${sanitizedItems.length} spend ${sanitizedItems.length === 1 ? 'entry' : 'entries'}.`
-            : 'Could not detect a valid spend amount in your text.'
+            ? `Parsed ${sanitizedItems.length} ${sanitizedItems.length === 1 ? 'entry' : 'entries'}.`
+            : 'Could not detect a valid amount in your text.'
         ),
       });
     } catch (error) {
       console.error('Error in /api/parse-spend:', error);
-      const message = error instanceof Error ? error.message : 'Failed to parse spend text.';
+      const message = error instanceof Error ? error.message : 'Failed to parse input text.';
       res.status(500).json({ error: message });
     }
   });
@@ -219,6 +241,7 @@ async function createServer() {
     try {
       const { spends, baseCurrency, monthlyBudget, periodLabel } = req.body as {
         spends?: Array<{
+          entryType?: string;
           merchant: string;
           amountInBase: number;
           category: string;
@@ -230,13 +253,14 @@ async function createServer() {
       };
 
       if (!Array.isArray(spends) || spends.length === 0) {
-        res.status(400).json({ error: 'Add at least one spend entry to generate insights.' });
+        res.status(400).json({ error: 'Add at least one entry to generate insights.' });
         return;
       }
 
       const targetCurrency = clampCurrency(baseCurrency, 'INR');
       const budget = typeof monthlyBudget === 'number' && monthlyBudget >= 0 ? monthlyBudget : 0;
-      const compactSpends = spends.slice(0, 120).map((s) => ({
+      const compactSpends = spends.slice(0, 150).map((s) => ({
+        type: s.entryType || 'expense',
         merchant: String(s.merchant).slice(0, 60),
         amount: Number(s.amountInBase) || 0,
         category: String(s.category),
@@ -250,12 +274,12 @@ async function createServer() {
           period: clampString(periodLabel, 60, 'Current period'),
           baseCurrency: targetCurrency,
           monthlyBudget: budget,
-          spends: compactSpends,
+          entries: compactSpends,
         }),
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
-            'You are a concise personal finance analyst for Spend Mate. Analyze the user expense list and return 1 crisp headline and 3 grounded, data-backed observations referencing exact categories, merchants, or totals in the provided currency. Avoid fluff or generic clichés.',
+            'You are a concise personal finance analyst for SpendMate (INR / Indian context). Analyze expenses, refunds, and income together. Return 1 crisp headline and 3 grounded, data-backed observations referencing net spend (expenses minus refunds), income/savings if present, exact categories, merchants, or totals in the provided currency. Avoid fluff or generic clichés.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -277,7 +301,7 @@ async function createServer() {
       };
 
       res.json({
-        headline: clampString(parsed.headline, 160, 'Spending Summary'),
+        headline: clampString(parsed.headline, 160, 'Cashflow Summary'),
         bullets: Array.isArray(parsed.bullets)
           ? parsed.bullets.slice(0, 4).map((b) => clampString(b, 220, '')).filter(Boolean)
           : [],
@@ -305,7 +329,7 @@ async function createServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Spend Mate server listening on http://0.0.0.0:${PORT}`);
+    console.log(`SpendMate server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

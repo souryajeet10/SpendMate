@@ -59,12 +59,12 @@
     },
     "SpendEntry": {
       "title": "SpendEntry",
-      "description": "Structured expense record converted and categorized from natural language or manual input.",
+      "description": "Structured financial ledger record (expense, refund, or income) converted and categorized from natural language or manual input.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique document ID for the spend entry.",
+          "description": "Unique document ID for the ledger entry.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -76,38 +76,45 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "entryType": {
+          "type": "string",
+          "description": "Cashflow direction of the ledger entry.",
+          "minLength": 6,
+          "maxLength": 10,
+          "enum": ["expense", "refund", "income"]
+        },
         "rawInput": {
           "type": "string",
-          "description": "Original natural-language spend text entered by the user.",
+          "description": "Original natural-language text entered by the user.",
           "minLength": 1,
           "maxLength": 500
         },
         "merchant": {
           "type": "string",
-          "description": "Merchant or payee name extracted from the entry.",
+          "description": "Merchant, payer, or source name extracted from the entry.",
           "minLength": 1,
           "maxLength": 100
         },
         "description": {
           "type": "string",
-          "description": "Concise human-readable description of the expense.",
+          "description": "Concise human-readable description of the transaction.",
           "minLength": 1,
           "maxLength": 240
         },
         "amount": {
           "type": "number",
-          "description": "Original spend amount in the source currency."
+          "description": "Original transaction amount in the source currency."
         },
         "currency": {
           "type": "string",
-          "description": "ISO 4217 three-letter currency code of the original spend.",
+          "description": "ISO 4217 three-letter currency code of the original transaction.",
           "minLength": 3,
           "maxLength": 3,
           "pattern": "^[A-Z]{3}$"
         },
         "amountInBase": {
           "type": "number",
-          "description": "Converted spend amount in the user's base currency."
+          "description": "Converted transaction amount in the user's base currency."
         },
         "baseCurrency": {
           "type": "string",
@@ -118,7 +125,7 @@
         },
         "category": {
           "type": "string",
-          "description": "Normalized expense category.",
+          "description": "Normalized ledger category.",
           "minLength": 1,
           "maxLength": 40,
           "enum": [
@@ -131,12 +138,17 @@
             "Health & Wellness",
             "Travel",
             "Subscriptions",
+            "Salary & Wages",
+            "Freelance & Business",
+            "Investments & Interest",
+            "Cashback & Refunds",
+            "Gifts & Transfers",
             "Other"
           ]
         },
         "spentDate": {
           "type": "string",
-          "description": "ISO calendar date (YYYY-MM-DD) when the expense occurred.",
+          "description": "ISO calendar date (YYYY-MM-DD) when the transaction occurred.",
           "minLength": 10,
           "maxLength": 10,
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
@@ -148,17 +160,18 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when spend was logged."
+          "description": "Server timestamp when entry was logged."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when spend was last updated."
+          "description": "Server timestamp when entry was last updated."
         }
       },
       "required": [
         "id",
         "userId",
+        "entryType",
         "rawInput",
         "merchant",
         "description",
@@ -181,7 +194,7 @@
     },
     "/users/{userId}/spends/{spendId}": {
       "schema": { "$ref": "#/entities/SpendEntry" },
-      "description": "Owner-only expense ledger entries nested under the owner's user document."
+      "description": "Owner-only expense, refund, and income ledger entries nested under the owner's user document."
     }
   }
 }

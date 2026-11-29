@@ -1,3 +1,34 @@
+export const ENTRY_TYPES = ['expense', 'refund', 'income'] as const;
+export type EntryType = (typeof ENTRY_TYPES)[number];
+
+export const ENTRY_TYPE_LABELS: Record<EntryType, string> = {
+  expense: 'Expense',
+  refund: 'Refund',
+  income: 'Income',
+};
+
+export const EXPENSE_CATEGORIES = [
+  'Food & Dining',
+  'Groceries',
+  'Transport',
+  'Housing & Utilities',
+  'Shopping',
+  'Entertainment',
+  'Health & Wellness',
+  'Travel',
+  'Subscriptions',
+  'Other',
+] as const;
+
+export const INCOME_CATEGORIES = [
+  'Salary & Wages',
+  'Freelance & Business',
+  'Investments & Interest',
+  'Cashback & Refunds',
+  'Gifts & Transfers',
+  'Other',
+] as const;
+
 export const SPEND_CATEGORIES = [
   'Food & Dining',
   'Groceries',
@@ -8,6 +39,11 @@ export const SPEND_CATEGORIES = [
   'Health & Wellness',
   'Travel',
   'Subscriptions',
+  'Salary & Wages',
+  'Freelance & Business',
+  'Investments & Interest',
+  'Cashback & Refunds',
+  'Gifts & Transfers',
   'Other',
 ] as const;
 
@@ -23,6 +59,11 @@ export const CATEGORY_COLORS: Record<SpendCategory, string> = {
   'Health & Wellness': '#16A34A',
   Travel: '#0284C7',
   Subscriptions: '#4F46E5',
+  'Salary & Wages': '#15803D',
+  'Freelance & Business': '#0F766E',
+  'Investments & Interest': '#0369A1',
+  'Cashback & Refunds': '#0284C7',
+  'Gifts & Transfers': '#EA580C',
   Other: '#64748B',
 };
 
@@ -55,4 +96,8 @@ export function formatMoney(amount: number, currency: string): string {
 
 export function isSpendCategory(value: string): value is SpendCategory {
   return (SPEND_CATEGORIES as readonly string[]).includes(value);
+}
+
+export function isEntryType(value: string): value is EntryType {
+  return (ENTRY_TYPES as readonly string[]).includes(value);
 }

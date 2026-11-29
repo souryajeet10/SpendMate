@@ -2,9 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { Check, Download, Pencil, Search, Trash2, X } from 'lucide-react';
 import {
   CATEGORY_COLORS,
+  ENTRY_TYPE_LABELS,
+  ENTRY_TYPES,
   formatMoney,
   SPEND_CATEGORIES,
   SUPPORTED_CURRENCIES,
+  type EntryType,
   type SpendCategory,
 } from '../lib/categories';
 import type { SpendEntry } from '../lib/spendService';
@@ -20,6 +23,7 @@ interface SpendLedgerTableProps {
   onUpdateSpend: (
     existing: SpendEntry,
     updates: {
+      entryType: EntryType;
       merchant: string;
       description: string;
       amount: number;
@@ -46,10 +50,12 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
   isLoading,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedType, setSelectedType] = useState<'all' | EntryType>('all');
   const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{
+    entryType: EntryType;
     merchant: string;
     description: string;
     amount: string;
@@ -74,6 +80,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
   const filteredSpends = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = spends.filter((s) => {
+      if (selectedType !== 'all' && s.entryType !== selectedType) return false;
       if (selectedMonth !== 'all' && !s.spentDate.startsWith(selectedMonth)) return false;
       if (selectedCategory !== 'all' && s.category !== selectedCategory) return false;
       if (!q) return true;
@@ -81,6 +88,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
         s.merchant.toLowerCase().includes(q) ||
         s.description.toLowerCase().includes(q) ||
         s.category.toLowerCase().includes(q) ||
+        s.entryType.toLowerCase().includes(q) ||
         s.rawInput.toLowerCase().includes(q)
       );
     });
@@ -89,13 +97,14 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
       return [...list].sort((a, b) => b.amountInBase - a.amountInBase);
     }
     return list;
-  }, [spends, selectedMonth, selectedCategory, searchQuery, sortBy]);
+  }, [spends, selectedType, selectedMonth, selectedCategory, searchQuery, sortBy]);
 
   const startEdit = (item: SpendEntry) => {
     setEditingId(item.id);
     setConfirmDeleteId(null);
     setActionError(null);
     setEditForm({
+      entryType: item.entryType || 'expense',
       merchant: item.merchant,
       description: item.description,
       amount: String(item.amount),
@@ -120,6 +129,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
     setActionError(null);
     try {
       await onUpdateSpend(item, {
+        entryType: editForm.entryType,
         merchant: editForm.merchant,
         description: editForm.description,
         amount: amt,
@@ -152,11 +162,22 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
   };
 
   const handleExportCsv = () => {
-    const header = ['Date', 'Merchant', 'Description', 'Category', 'Original Amount', 'Original Currency', `Amount (${baseCurrency})`, 'Source Text'];
+    const header = [
+      'Date',
+      'Type',
+      'Counterparty',
+      'Description',
+      'Category',
+      'Original Amount',
+      'Original Currency',
+      `Amount (${baseCurrency})`,
+      'Source Text',
+    ];
     const escapeCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
     const rows = filteredSpends.map((s) =>
       [
         s.spentDate,
+        ENTRY_TYPE_LABELS[s.entryType || 'expense'],
         s.merchant,
         s.description,
         s.category,
@@ -173,7 +194,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `spend-mate-${selectedMonth}.csv`;
+    link.download = `spendmate-${selectedMonth}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -183,15 +204,14 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
   return (
     <section
       id="ledger"
-      aria-label="Expense ledger"
+      aria-label="Transaction ledger"
       className="bg-white border border-slate-200 rounded-xl overflow-hidden"
     >
-      {/* Toolbar */}
       <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">Expense Ledger</h2>
+          <h2 className="text-base font-semibold text-slate-900">Transaction Ledger</h2>
           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            Showing {filteredSpends.length} of {spends.length} recorded spends
+            Showing {filteredSpends.length} of {spends.length} recorded entries
           </p>
         </div>
 
@@ -205,17 +225,29 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search merchant or note..."
-              aria-label="Search spends"
-              className="pl-8 pr-3 py-1.5 min-h-[38px] w-48 sm:w-56 text-xs border border-slate-200 rounded-lg focus:border-emerald-600 focus:outline-none"
+              placeholder="Search merchant, income, note..."
+              aria-label="Search transactions"
+              className="pl-8 pr-3 py-1.5 min-h-[38px] w-48 sm:w-56 text-xs border border-slate-200 rounded-lg focus:border-[#E57339] focus:outline-none"
             />
           </div>
+
+          <select
+            aria-label="Filter by type"
+            value={selectedType}
+            onChange={(e) => setSelectedType(e.target.value as 'all' | EntryType)}
+            className="px-3 py-1.5 min-h-[38px] text-xs border border-slate-200 rounded-lg bg-white focus:border-[#E57339] focus:outline-none"
+          >
+            <option value="all">All Types</option>
+            <option value="expense">Expenses</option>
+            <option value="refund">Refunds</option>
+            <option value="income">Income</option>
+          </select>
 
           <select
             aria-label="Filter by month"
             value={selectedMonth}
             onChange={(e) => onChangeMonth(e.target.value)}
-            className="px-3 py-1.5 min-h-[38px] text-xs font-mono border border-slate-200 rounded-lg bg-white focus:border-emerald-600 focus:outline-none"
+            className="px-3 py-1.5 min-h-[38px] text-xs font-mono border border-slate-200 rounded-lg bg-white focus:border-[#E57339] focus:outline-none"
           >
             <option value="all">All Months</option>
             {availableMonths.map((m) => (
@@ -229,7 +261,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
             aria-label="Filter by category"
             value={selectedCategory}
             onChange={(e) => onChangeCategory(e.target.value)}
-            className="px-3 py-1.5 min-h-[38px] text-xs border border-slate-200 rounded-lg bg-white focus:border-emerald-600 focus:outline-none"
+            className="px-3 py-1.5 min-h-[38px] text-xs border border-slate-200 rounded-lg bg-white focus:border-[#E57339] focus:outline-none"
           >
             <option value="all">All Categories</option>
             {SPEND_CATEGORIES.map((cat) => (
@@ -278,12 +310,12 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
       ) : filteredSpends.length === 0 ? (
         <div className="py-14 px-6 text-center space-y-2">
           <p className="text-sm font-medium text-slate-900">
-            {spends.length === 0 ? 'Your Spend Mate ledger is empty' : 'No matching spend entries'}
+            {spends.length === 0 ? 'Your SpendMate ledger is empty' : 'No matching entries'}
           </p>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
             {spends.length === 0
-              ? 'Type a sentence above—like "Coffee $5.50 and groceries $62.40"—to let AI convert and categorize your first entries.'
-              : 'Try clearing the search query or switching your month and category filters.'}
+              ? 'Add expenses, refunds, or income in plain text to start building your INR ledger.'
+              : 'Try clearing the search query or adjusting your type, month, and category filters.'}
           </p>
         </div>
       ) : (
@@ -292,8 +324,8 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                 <th className="py-2.5 pl-6 pr-3 whitespace-nowrap">Date</th>
-                <th className="py-2.5 px-3">Merchant & Details</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">Category</th>
+                <th className="py-2.5 px-3">Details</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Category & Type</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Amount ({baseCurrency})</th>
                 <th className="py-2.5 pl-3 pr-6 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -301,7 +333,9 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredSpends.map((item) => {
                 const isEditing = editingId === item.id && editForm;
-                const catColor = CATEGORY_COLORS[item.category];
+                const catColor = CATEGORY_COLORS[item.category] || '#64748B';
+                const entryType = item.entryType || 'expense';
+                const isCredit = entryType === 'income' || entryType === 'refund';
 
                 if (isEditing) {
                   return (
@@ -336,7 +370,23 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
                           className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
                         />
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 space-y-1">
+                        <select
+                          value={editForm.entryType}
+                          onChange={(e) =>
+                            setEditForm({
+                              ...editForm,
+                              entryType: e.target.value as EntryType,
+                            })
+                          }
+                          className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                        >
+                          {ENTRY_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {ENTRY_TYPE_LABELS[t]}
+                            </option>
+                          ))}
+                        </select>
                         <select
                           value={editForm.category}
                           onChange={(e) =>
@@ -345,7 +395,7 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
                               category: e.target.value as SpendCategory,
                             })
                           }
-                          className="px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                          className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded"
                         >
                           {SPEND_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>
@@ -430,17 +480,38 @@ export const SpendLedgerTable: React.FC<SpendLedgerTableProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-2 text-xs text-slate-700">
+                      <div className="inline-flex items-center gap-2 text-xs text-slate-700">
                         <span
-                          className="w-2 h-2 rounded-xs shrink-0"
+                          className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: catColor }}
                           aria-hidden="true"
                         />
-                        {item.category}
-                      </span>
+                        <span>{item.category}</span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span
+                          className={
+                            entryType === 'income'
+                              ? 'text-emerald-700 font-medium'
+                              : entryType === 'refund'
+                                ? 'text-sky-700 font-medium'
+                                : 'text-slate-500'
+                          }
+                        >
+                          {ENTRY_TYPE_LABELS[entryType]}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                      <div className="font-medium text-slate-900">
+                      <div
+                        className={`font-medium ${
+                          entryType === 'income'
+                            ? 'text-emerald-700'
+                            : entryType === 'refund'
+                              ? 'text-sky-700'
+                              : 'text-slate-900'
+                        }`}
+                      >
+                        {isCredit ? '+' : '-'}
                         {formatMoney(item.amountInBase, baseCurrency)}
                       </div>
                       {item.currency !== baseCurrency && (
