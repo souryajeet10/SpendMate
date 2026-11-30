@@ -83,7 +83,7 @@ export const BudgetSettingsModal: React.FC<BudgetSettingsModalProps> = ({
               maxLength={BLUEPRINT_LIMITS.DISPLAY_NAME_MAX}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3 py-2 min-h-[40px] text-sm border border-slate-200 rounded-lg focus:border-emerald-600 focus:outline-none"
+              className="w-full px-3 py-2 min-h-[40px] text-sm border border-slate-200 rounded-lg focus:border-[#F97316] focus:outline-none"
             />
           </div>
 
@@ -95,7 +95,7 @@ export const BudgetSettingsModal: React.FC<BudgetSettingsModalProps> = ({
               id="pref-currency"
               value={baseCurrency}
               onChange={(e) => setBaseCurrency(e.target.value)}
-              className="w-full px-3 py-2 min-h-[40px] text-sm border border-slate-200 rounded-lg focus:border-emerald-600 focus:outline-none"
+              className="w-full px-3 py-2 min-h-[40px] text-sm border border-slate-200 rounded-lg focus:border-[#F97316] focus:outline-none"
             >
               {SUPPORTED_CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -120,7 +120,7 @@ export const BudgetSettingsModal: React.FC<BudgetSettingsModalProps> = ({
               required
               value={monthlyBudget}
               onChange={(e) => setMonthlyBudget(e.target.value)}
-              className="w-full px-3 py-2 min-h-[40px] text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:border-emerald-600 focus:outline-none"
+              className="w-full px-3 py-2 min-h-[40px] text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:border-[#F97316] focus:outline-none"
             />
             <p className="mt-1 text-xs text-slate-500">Set to 0 to hide the monthly budget cap.</p>
           </div>
@@ -142,7 +142,7 @@ export const BudgetSettingsModal: React.FC<BudgetSettingsModalProps> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex items-center gap-2 px-5 py-2 min-h-[40px] text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2 min-h-[40px] text-sm font-medium text-white bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 rounded-lg cursor-pointer"
             >
               {isSaving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
               Save Preferences

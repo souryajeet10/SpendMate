@@ -78,7 +78,7 @@ export const MonthlySpendChart: React.FC<MonthlySpendChartProps> = ({
   return (
     <section
       aria-label="Cashflow over time"
-      className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between"
+      className="bg-white border border-orange-100/80 rounded-3xl p-5 sm:p-6 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.08)] h-full flex flex-col justify-between"
     >
       <div className="flex items-start justify-between gap-4 mb-4">
         <div>
