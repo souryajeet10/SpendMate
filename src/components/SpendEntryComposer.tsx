@@ -36,6 +36,7 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
   const [isParsing, setIsParsing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isQuotaError, setIsQuotaError] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<ParsedSpendDraft[]>([]);
 
@@ -67,6 +68,7 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
     }
 
     setErrorMsg(null);
+    setIsQuotaError(false);
     setIsParsing(true);
     try {
       const response = await fetch('/api/parse-spend', {
@@ -83,9 +85,13 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
         items?: ParsedSpendDraft[];
         overallSummary?: string;
         error?: string;
+        code?: string;
       };
 
       if (!response.ok) {
+        if (response.status === 429 || data.code === 'QUOTA_EXCEEDED') {
+          setIsQuotaError(true);
+        }
         throw new Error(data.error || 'Could not convert your entry text.');
       }
 
@@ -225,6 +231,7 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
             onClick={() => {
               setMode('ai');
               setErrorMsg(null);
+              setIsQuotaError(false);
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               mode === 'ai'
@@ -241,6 +248,7 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
             onClick={() => {
               setMode('manual');
               setErrorMsg(null);
+              setIsQuotaError(false);
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               mode === 'manual'
@@ -657,9 +665,26 @@ export const SpendEntryComposer: React.FC<SpendEntryComposerProps> = ({
         {errorMsg && (
           <div
             role="alert"
-            className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3"
+            className={`text-sm rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 border ${
+              isQuotaError
+                ? 'text-amber-900 bg-amber-50 border-amber-200'
+                : 'text-red-700 bg-red-50 border-red-200'
+            }`}
           >
-            {errorMsg}
+            <span>{errorMsg}</span>
+            {isQuotaError && mode === 'ai' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('manual');
+                  setErrorMsg(null);
+                  setIsQuotaError(false);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                Switch to Manual Form
+              </button>
+            )}
           </div>
         )}
       </div>

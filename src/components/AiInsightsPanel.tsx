@@ -28,6 +28,7 @@ export const AiInsightsPanel: React.FC<AiInsightsPanelProps> = ({
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isQuotaError, setIsQuotaError] = useState(false);
 
   const availableMonths = useMemo(() => {
     const months = new Set<string>();
@@ -83,6 +84,7 @@ export const AiInsightsPanel: React.FC<AiInsightsPanelProps> = ({
     if (scopedEntries.length === 0) return;
     setIsLoading(true);
     setError(null);
+    setIsQuotaError(false);
     try {
       const response = await fetch('/api/insights', {
         method: 'POST',
@@ -100,8 +102,11 @@ export const AiInsightsPanel: React.FC<AiInsightsPanelProps> = ({
           periodLabel: selectedMonth === 'all' ? 'All Recorded Time' : selectedMonth,
         }),
       });
-      const data = (await response.json()) as InsightsResponse & { error?: string };
+      const data = (await response.json()) as InsightsResponse & { error?: string; code?: string };
       if (!response.ok) {
+        if (response.status === 429 || data.code === 'QUOTA_EXCEEDED') {
+          setIsQuotaError(true);
+        }
         throw new Error(data.error || 'Could not generate spending insights.');
       }
       setInsights({ headline: data.headline, bullets: data.bullets || [] });
@@ -254,7 +259,14 @@ export const AiInsightsPanel: React.FC<AiInsightsPanelProps> = ({
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-900">AI Breakdown & Observations</h3>
             {error && (
-              <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              <div
+                role="alert"
+                className={`p-3 text-xs rounded-lg border ${
+                  isQuotaError
+                    ? 'text-amber-900 bg-amber-50 border-amber-200'
+                    : 'text-red-700 bg-red-50 border-red-200'
+                }`}
+              >
                 {error}
               </div>
             )}

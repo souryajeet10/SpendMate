@@ -62,6 +62,127 @@ function clampDate(val: unknown, fallback: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : fallback;
 }
 
+function parseRetryDelay(details: unknown): string | undefined {
+  if (!Array.isArray(details)) return undefined;
+  for (const item of details) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      'retryDelay' in item &&
+      typeof (item as { retryDelay?: unknown }).retryDelay === 'string'
+    ) {
+      return (item as { retryDelay: string }).retryDelay;
+    }
+  }
+  return undefined;
+}
+
+interface ParsedApiError {
+  status: number;
+  code: string;
+  message: string;
+  retryDelay?: string;
+}
+
+function parseGeminiError(error: unknown, fallbackMessage: string): ParsedApiError {
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+  const numericStatus =
+    error && typeof error === 'object' && 'status' in error && typeof (error as { status?: unknown }).status === 'number'
+      ? (error as { status: number }).status
+      : undefined;
+
+  let extractedStatus = numericStatus;
+  let extractedCode = '';
+  let retryDelay: string | undefined;
+
+  const jsonStart = rawMessage.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(rawMessage.slice(jsonStart)) as {
+        error?: {
+          code?: number;
+          status?: string;
+          message?: string;
+          details?: unknown;
+        };
+      };
+      if (parsed?.error) {
+        if (typeof parsed.error.code === 'number') extractedStatus = parsed.error.code;
+        if (typeof parsed.error.status === 'string') extractedCode = parsed.error.status;
+        retryDelay = parseRetryDelay(parsed.error.details);
+      }
+    } catch {
+      // Non-JSON error message; fall through to pattern matching.
+    }
+  }
+
+  const isQuota =
+    extractedStatus === 429 ||
+    extractedCode === 'RESOURCE_EXHAUSTED' ||
+    /resource_exhausted|exceeded your current quota|rate limit|\b429\b/i.test(rawMessage);
+
+  if (isQuota) {
+    return {
+      status: 429,
+      code: 'QUOTA_EXCEEDED',
+      retryDelay,
+      message:
+        'Gemini AI free-tier request quota has been reached for now. Attach a billing-enabled API key in Settings > Secrets for higher limits, or use the Manual Form to continue logging.',
+    };
+  }
+
+  if (extractedStatus === 401 || extractedStatus === 403 || /api key|permission_denied/i.test(rawMessage)) {
+    return {
+      status: extractedStatus || 403,
+      code: 'AUTH_ERROR',
+      message:
+        'Gemini API access was denied. Verify GEMINI_API_KEY in Settings > Secrets and try again.',
+    };
+  }
+
+  return {
+    status: extractedStatus && extractedStatus >= 400 && extractedStatus < 600 ? extractedStatus : 500,
+    code: extractedCode || 'AI_REQUEST_FAILED',
+    message: fallbackMessage,
+  };
+}
+
+async function generateWithQuotaFallback(
+  ai: GoogleGenAI,
+  params: {
+    contents: string;
+    systemInstruction: string;
+    responseSchema: Record<string, unknown>;
+  }
+) {
+  try {
+    return await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: params.contents,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: params.systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: params.responseSchema,
+      },
+    });
+  } catch (primaryErr) {
+    const parsed = parseGeminiError(primaryErr, 'Primary model failed.');
+    if (parsed.code !== 'QUOTA_EXCEEDED') {
+      throw primaryErr;
+    }
+    return await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite',
+      contents: params.contents,
+      config: {
+        systemInstruction: params.systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: params.responseSchema,
+      },
+    });
+  }
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -85,93 +206,88 @@ async function createServer() {
 
       const ai = getAiClient();
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithQuotaFallback(ai, {
         contents: `Convert this natural-language money note into structured ledger entries (expenses, refunds, or income).\nToday's local date: ${todayIso}\nUser's base ledger currency: ${targetCurrency}\nInput text: "${rawText}"`,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: [
-            'You are SpendMate, a precise Indian personal finance parser handling expenses, refunds, and income.',
-            'Extract one or more distinct financial entries from the user text.',
-            `Classify each item's entryType as EXACTLY one of: ${ALLOWED_ENTRY_TYPES.join(', ')}.`,
-            '- Use "income" for money received/earned: salary, stipend, freelance payment, client invoice, bonus, dividend, interest, rent received, pocket money, or UPI transfer received.',
-            '- Use "refund" for money returned/credited back: order refund, cancelled ticket/order, cashback, merchant return, reimbursement, or reversal (e.g. Zomato refund, Amazon return, GPay cashback, IRCTC cancellation refund). For refunds, categorize under the original spend category (e.g. Shopping, Travel, Food & Dining) OR "Cashback & Refunds" when it is general cashback/reward.',
-            '- Use "expense" for money spent/paid.',
-            `Allowed categories (use EXACTLY one of these strings): ${ALLOWED_CATEGORIES.join(', ')}.`,
-            'Detect the source currency from symbols, words, or Indian shorthand (₹, Rs, Rs., INR, rupees, k for thousands like 1.5k = 1500, lakh = 100000, $, USD, €, EUR, £, GBP, AED, SGD). If no currency is mentioned, assume the user base ledger currency (default INR).',
-            'Understand Indian merchants and financial context accurately: Swiggy, Zomato, Chai Point, Blue Tokai -> Food & Dining; Blinkit, Zepto, Instamart, BigBasket, DMart -> Groceries; Uber, Ola, Rapido, Metro, DMRC, Auto, FASTag -> Transport; Jio, Airtel, Vi, BESCOM, Rent, Maid -> Housing & Utilities; Flipkart, Amazon, Myntra, Ajio, Nykaa, Croma -> Shopping; BookMyShow, PVR -> Entertainment; 1mg, PharmEasy, Apollo, Cult.fit -> Health & Wellness; IRCTC, IndiGo, Air India, MakeMyTrip, RedBus -> Travel; Netflix, Hotstar, JioCinema, Spotify -> Subscriptions; Salary, Stipend, Payroll -> Salary & Wages; Freelance, Client, Consulting -> Freelance & Business; Dividend, FD interest, Mutual Fund -> Investments & Interest; Cashback, Reward -> Cashback & Refunds; Gift, Friend UPI -> Gifts & Transfers.',
-            'If source currency differs from the user base ledger currency, convert amountInBase using realistic current market FX rates (e.g. USD/EUR/GBP/AED to INR) and mention the approximate FX rate in conversionNote.',
-            'If source currency matches the base ledger currency, set amountInBase equal to amount.',
-            'Resolve relative dates like "yesterday", "kal", "last Friday", or "on Nov 20" relative to Today\'s local date in YYYY-MM-DD format. Default to Today\'s local date when unspecified.',
-            'Keep merchant/source under 100 chars and description under 240 chars. Always return positive numbers for amount and amountInBase. Do not invent entries not present in the input.',
-            'If no monetary amount can be reasonably found in the text, return an empty items array and explain what is missing in overallSummary.',
-          ].join(' '),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
+        systemInstruction: [
+          'You are SpendMate, a precise Indian personal finance parser handling expenses, refunds, and income.',
+          'Extract one or more distinct financial entries from the user text.',
+          `Classify each item's entryType as EXACTLY one of: ${ALLOWED_ENTRY_TYPES.join(', ')}.`,
+          '- Use "income" for money received/earned: salary, stipend, freelance payment, client invoice, bonus, dividend, interest, rent received, pocket money, or UPI transfer received.',
+          '- Use "refund" for money returned/credited back: order refund, cancelled ticket/order, cashback, merchant return, reimbursement, or reversal (e.g. Zomato refund, Amazon return, GPay cashback, IRCTC cancellation refund). For refunds, categorize under the original spend category (e.g. Shopping, Travel, Food & Dining) OR "Cashback & Refunds" when it is general cashback/reward.',
+          '- Use "expense" for money spent/paid.',
+          `Allowed categories (use EXACTLY one of these strings): ${ALLOWED_CATEGORIES.join(', ')}.`,
+          'Detect the source currency from symbols, words, or Indian shorthand (₹, Rs, Rs., INR, rupees, k for thousands like 1.5k = 1500, lakh = 100000, $, USD, €, EUR, £, GBP, AED, SGD). If no currency is mentioned, assume the user base ledger currency (default INR).',
+          'Understand Indian merchants and financial context accurately: Swiggy, Zomato, Chai Point, Blue Tokai -> Food & Dining; Blinkit, Zepto, Instamart, BigBasket, DMart -> Groceries; Uber, Ola, Rapido, Metro, DMRC, Auto, FASTag -> Transport; Jio, Airtel, Vi, BESCOM, Rent, Maid -> Housing & Utilities; Flipkart, Amazon, Myntra, Ajio, Nykaa, Croma -> Shopping; BookMyShow, PVR -> Entertainment; 1mg, PharmEasy, Apollo, Cult.fit -> Health & Wellness; IRCTC, IndiGo, Air India, MakeMyTrip, RedBus -> Travel; Netflix, Hotstar, JioCinema, Spotify -> Subscriptions; Salary, Stipend, Payroll -> Salary & Wages; Freelance, Client, Consulting -> Freelance & Business; Dividend, FD interest, Mutual Fund -> Investments & Interest; Cashback, Reward -> Cashback & Refunds; Gift, Friend UPI -> Gifts & Transfers.',
+          'If source currency differs from the user base ledger currency, convert amountInBase using realistic current market FX rates (e.g. USD/EUR/GBP/AED to INR) and mention the approximate FX rate in conversionNote.',
+          'If source currency matches the base ledger currency, set amountInBase equal to amount.',
+          'Resolve relative dates like "yesterday", "kal", "last Friday", or "on Nov 20" relative to Today\'s local date in YYYY-MM-DD format. Default to Today\'s local date when unspecified.',
+          'Keep merchant/source under 100 chars and description under 240 chars. Always return positive numbers for amount and amountInBase. Do not invent entries not present in the input.',
+          'If no monetary amount can be reasonably found in the text, return an empty items array and explain what is missing in overallSummary.',
+        ].join(' '),
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            items: {
+              type: Type.ARRAY,
               items: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    entryType: {
-                      type: Type.STRING,
-                      description: 'Must be expense, refund, or income.',
-                    },
-                    merchant: {
-                      type: Type.STRING,
-                      description: 'Short merchant, store, employer, or payer name.',
-                    },
-                    description: {
-                      type: Type.STRING,
-                      description: 'Clean summary of the transaction.',
-                    },
-                    amount: {
-                      type: Type.NUMBER,
-                      description: 'Positive numeric amount in the original currency.',
-                    },
-                    currency: {
-                      type: Type.STRING,
-                      description: '3-letter uppercase ISO 4217 currency code.',
-                    },
-                    amountInBase: {
-                      type: Type.NUMBER,
-                      description: 'Converted positive numeric amount in the user base currency.',
-                    },
-                    category: {
-                      type: Type.STRING,
-                      description: 'One of the allowed ledger categories.',
-                    },
-                    spentDate: {
-                      type: Type.STRING,
-                      description: 'Calendar date in YYYY-MM-DD format.',
-                    },
-                    conversionNote: {
-                      type: Type.STRING,
-                      description: 'Short note on FX conversion, entry type, or categorization.',
-                    },
+                type: Type.OBJECT,
+                properties: {
+                  entryType: {
+                    type: Type.STRING,
+                    description: 'Must be expense, refund, or income.',
                   },
-                  required: [
-                    'entryType',
-                    'merchant',
-                    'description',
-                    'amount',
-                    'currency',
-                    'amountInBase',
-                    'category',
-                    'spentDate',
-                    'conversionNote',
-                  ],
+                  merchant: {
+                    type: Type.STRING,
+                    description: 'Short merchant, store, employer, or payer name.',
+                  },
+                  description: {
+                    type: Type.STRING,
+                    description: 'Clean summary of the transaction.',
+                  },
+                  amount: {
+                    type: Type.NUMBER,
+                    description: 'Positive numeric amount in the original currency.',
+                  },
+                  currency: {
+                    type: Type.STRING,
+                    description: '3-letter uppercase ISO 4217 currency code.',
+                  },
+                  amountInBase: {
+                    type: Type.NUMBER,
+                    description: 'Converted positive numeric amount in the user base currency.',
+                  },
+                  category: {
+                    type: Type.STRING,
+                    description: 'One of the allowed ledger categories.',
+                  },
+                  spentDate: {
+                    type: Type.STRING,
+                    description: 'Calendar date in YYYY-MM-DD format.',
+                  },
+                  conversionNote: {
+                    type: Type.STRING,
+                    description: 'Short note on FX conversion, entry type, or categorization.',
+                  },
                 },
-              },
-              overallSummary: {
-                type: Type.STRING,
-                description: 'One concise sentence summarizing the parsed entries.',
+                required: [
+                  'entryType',
+                  'merchant',
+                  'description',
+                  'amount',
+                  'currency',
+                  'amountInBase',
+                  'category',
+                  'spentDate',
+                  'conversionNote',
+                ],
               },
             },
-            required: ['items', 'overallSummary'],
+            overallSummary: {
+              type: Type.STRING,
+              description: 'One concise sentence summarizing the parsed entries.',
+            },
           },
+          required: ['items', 'overallSummary'],
         },
       });
 
@@ -232,8 +348,12 @@ async function createServer() {
       });
     } catch (error) {
       console.error('Error in /api/parse-spend:', error);
-      const message = error instanceof Error ? error.message : 'Failed to parse input text.';
-      res.status(500).json({ error: message });
+      const parsedErr = parseGeminiError(error, 'Failed to parse input text.');
+      res.status(parsedErr.status).json({
+        error: parsedErr.message,
+        code: parsedErr.code,
+        retryDelay: parsedErr.retryDelay,
+      });
     }
   });
 
@@ -268,30 +388,25 @@ async function createServer() {
       }));
 
       const ai = getAiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithQuotaFallback(ai, {
         contents: JSON.stringify({
           period: clampString(periodLabel, 60, 'Current period'),
           baseCurrency: targetCurrency,
           monthlyBudget: budget,
           entries: compactSpends,
         }),
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction:
-            'You are a concise personal finance analyst for SpendMate (INR / Indian context). Analyze expenses, refunds, and income together. Return 1 crisp headline and 3 grounded, data-backed observations referencing net spend (expenses minus refunds), income/savings if present, exact categories, merchants, or totals in the provided currency. Avoid fluff or generic clichés.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: { type: Type.STRING },
-              bullets: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
+        systemInstruction:
+          'You are a concise personal finance analyst for SpendMate (INR / Indian context). Analyze expenses, refunds, and income together. Return 1 crisp headline and 3 grounded, data-backed observations referencing net spend (expenses minus refunds), income/savings if present, exact categories, merchants, or totals in the provided currency. Avoid fluff or generic clichés.',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: { type: Type.STRING },
+            bullets: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
             },
-            required: ['headline', 'bullets'],
           },
+          required: ['headline', 'bullets'],
         },
       });
 
@@ -308,8 +423,12 @@ async function createServer() {
       });
     } catch (error) {
       console.error('Error in /api/insights:', error);
-      const message = error instanceof Error ? error.message : 'Failed to generate insights.';
-      res.status(500).json({ error: message });
+      const parsedErr = parseGeminiError(error, 'Failed to generate insights.');
+      res.status(parsedErr.status).json({
+        error: parsedErr.message,
+        code: parsedErr.code,
+        retryDelay: parsedErr.retryDelay,
+      });
     }
   });
 
