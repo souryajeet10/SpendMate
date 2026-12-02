@@ -534,24 +534,13 @@ export default function App() {
               onSignIn={() => void handleSignIn()}
             />
           ) : activeTab === 'add' ? (
-            <div className="space-y-5">
-              <div>
-                <p className="text-xs font-semibold text-[#EA580C]">AI spend converter</p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-0.5">
-                  Add expense, refund, or income.
-                </h1>
-                <p className="text-sm text-slate-500 mt-1">
-                  Enter natural text in INR or any currency—SpendMate converts and categorizes every item.
-                </p>
-              </div>
-
-              <SpendEntryComposer
-                baseCurrency={baseCurrency}
-                isAuthenticated={Boolean(user)}
-                onSaveDrafts={handleSaveDrafts}
-                onRequestSignIn={() => void handleSignIn()}
-              />
-            </div>
+            <SpendEntryComposer
+              baseCurrency={baseCurrency}
+              isAuthenticated={Boolean(user)}
+              onSaveDrafts={handleSaveDrafts}
+              onRequestSignIn={() => void handleSignIn()}
+              onBackToHistory={() => navigateTo('transactions')}
+            />
           ) : activeTab === 'transactions' ? (
             !user ? (
               <div className="space-y-6">
