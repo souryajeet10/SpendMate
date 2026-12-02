@@ -140,6 +140,26 @@ function parseGeminiError(error: unknown, fallbackMessage: string): ParsedApiErr
     };
   }
 
+  const isTransient =
+    extractedStatus === 500 ||
+    extractedStatus === 502 ||
+    extractedStatus === 503 ||
+    extractedStatus === 504 ||
+    extractedCode === 'UNAVAILABLE' ||
+    extractedCode === 'INTERNAL' ||
+    extractedCode === 'DEADLINE_EXCEEDED' ||
+    (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) ||
+    /unavailable|high demand|overloaded|try again later|timed out|abort|\b503\b/i.test(rawMessage);
+
+  if (isTransient) {
+    return {
+      status: extractedStatus && extractedStatus >= 500 && extractedStatus < 600 ? extractedStatus : 503,
+      code: 'SERVICE_UNAVAILABLE',
+      message:
+        'The AI parser is temporarily busy right now. Please try again in a few seconds, or switch to the Manual Form to log your entry immediately.',
+    };
+  }
+
   return {
     status: extractedStatus && extractedStatus >= 400 && extractedStatus < 600 ? extractedStatus : 500,
     code: extractedCode || 'AI_REQUEST_FAILED',
@@ -147,7 +167,20 @@ function parseGeminiError(error: unknown, fallbackMessage: string): ParsedApiErr
   };
 }
 
-async function generateWithQuotaFallback(
+function parseModelJson<T>(rawText: string | undefined): T {
+  let cleaned = (rawText ?? '{}').trim();
+  const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch) {
+    cleaned = fenceMatch[1].trim();
+  }
+  return JSON.parse(cleaned) as T;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithFallback(
   ai: GoogleGenAI,
   params: {
     contents: string;
@@ -160,6 +193,7 @@ async function generateWithQuotaFallback(
       model: 'gemini-4-hydrogen',
       contents: params.contents,
       config: {
+        abortSignal: AbortSignal.timeout(12000),
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: params.systemInstruction,
         responseMimeType: 'application/json',
@@ -168,18 +202,36 @@ async function generateWithQuotaFallback(
     });
   } catch (primaryErr) {
     const parsed = parseGeminiError(primaryErr, 'Primary model failed.');
-    if (parsed.code !== 'QUOTA_EXCEEDED') {
+    if (parsed.code !== 'QUOTA_EXCEEDED' && parsed.code !== 'SERVICE_UNAVAILABLE') {
       throw primaryErr;
     }
-    return await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: params.contents,
-      config: {
-        systemInstruction: params.systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: params.responseSchema,
-      },
-    });
+
+    try {
+      return await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: params.contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: params.responseSchema,
+        },
+      });
+    } catch (fallbackErr) {
+      const parsedFallback = parseGeminiError(fallbackErr, 'Fallback model failed.');
+      if (parsedFallback.code !== 'SERVICE_UNAVAILABLE') {
+        throw fallbackErr;
+      }
+      await sleep(500);
+      return await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: params.contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: params.responseSchema,
+        },
+      });
+    }
   }
 }
 
@@ -206,7 +258,7 @@ async function createServer() {
 
       const ai = getAiClient();
 
-      const response = await generateWithQuotaFallback(ai, {
+      const response = await generateWithFallback(ai, {
         contents: `Convert this natural-language money note into structured ledger entries (expenses, refunds, or income).\nToday's local date: ${todayIso}\nUser's base ledger currency: ${targetCurrency}\nInput text: "${rawText}"`,
         systemInstruction: [
           'You are SpendMate, a precise Indian personal finance parser handling expenses, refunds, and income.',
@@ -291,11 +343,10 @@ async function createServer() {
         },
       });
 
-      const rawJson = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawJson) as {
+      const parsed = parseModelJson<{
         items?: Array<Record<string, unknown>>;
         overallSummary?: unknown;
-      };
+      }>(response.text);
 
       const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
       const sanitizedItems = rawItems
@@ -388,7 +439,7 @@ async function createServer() {
       }));
 
       const ai = getAiClient();
-      const response = await generateWithQuotaFallback(ai, {
+      const response = await generateWithFallback(ai, {
         contents: JSON.stringify({
           period: clampString(periodLabel, 60, 'Current period'),
           baseCurrency: targetCurrency,
@@ -410,10 +461,10 @@ async function createServer() {
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      const parsed = parseModelJson<{
         headline?: string;
         bullets?: string[];
-      };
+      }>(response.text);
 
       res.json({
         headline: clampString(parsed.headline, 160, 'Cashflow Summary'),

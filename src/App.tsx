@@ -553,18 +553,21 @@ export default function App() {
               />
             </div>
           ) : activeTab === 'transactions' ? (
-            <div className="space-y-5">
-              <div>
-                <p className="text-xs font-semibold text-[#EA580C]">Full ledger history</p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-0.5">
-                  All transactions.
-                </h1>
-                <p className="text-sm text-slate-500 mt-1">
-                  Search, filter by month or category, edit details inline, or export CSV.
-                </p>
-              </div>
+            !user ? (
+              <div className="space-y-6">
+                <section
+                  aria-label="Transactions overview"
+                  className="relative overflow-hidden rounded-[28px] border border-orange-200/70 bg-gradient-to-br from-[#FFF9F2] via-[#FFF0E0] to-[#FFE1C6] px-6 py-6 sm:px-8 sm:py-7"
+                >
+                  <p className="text-xs font-semibold text-[#C2410C]">Full Ledger History</p>
+                  <h1 className="text-2xl sm:text-4xl font-bold font-display tracking-tight text-slate-900 mt-1">
+                    All Transactions
+                  </h1>
+                  <p className="text-sm text-slate-600 mt-1.5">
+                    Search, filter and manage your ledger with ease.
+                  </p>
+                </section>
 
-              {!user ? (
                 <div className="bg-white border border-orange-100 rounded-3xl p-8 text-center space-y-4">
                   <p className="text-base font-semibold text-slate-900">Sign in to view your ledger history</p>
                   <button
@@ -576,41 +579,31 @@ export default function App() {
                     Continue with Google
                   </button>
                 </div>
-              ) : (
-                <SpendLedgerTable
-                  spends={spends}
-                  baseCurrency={baseCurrency}
-                  selectedMonth={selectedMonth}
-                  onChangeMonth={setSelectedMonth}
-                  selectedCategory={selectedCategory}
-                  onChangeCategory={setSelectedCategory}
-                  onUpdateSpend={handleUpdateSpend}
-                  onDeleteSpend={handleDeleteSpend}
-                  isLoading={isLoadingSpends}
-                />
-              )}
-            </div>
-          ) : activeTab === 'insights' ? (
-            <div className="space-y-5">
-              <div>
-                <p className="text-xs font-semibold text-[#EA580C]">Monthly budget & patterns</p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-0.5">
-                  Analytics & AI insights.
-                </h1>
-                <p className="text-sm text-slate-500 mt-1">
-                  Analyze your net spending, refunds recovered, and income against your {baseCurrency} budget target.
-                </p>
               </div>
-
-              <AiInsightsPanel
+            ) : (
+              <SpendLedgerTable
                 spends={spends}
                 baseCurrency={baseCurrency}
-                monthlyBudget={monthlyBudget}
                 selectedMonth={selectedMonth}
                 onChangeMonth={setSelectedMonth}
-                onOpenBudgetSettings={openBudgetModal}
+                selectedCategory={selectedCategory}
+                onChangeCategory={setSelectedCategory}
+                onUpdateSpend={handleUpdateSpend}
+                onDeleteSpend={handleDeleteSpend}
+                isLoading={isLoadingSpends}
+                onAddExpense={() => navigateTo('add')}
               />
-            </div>
+            )
+          ) : activeTab === 'insights' ? (
+            <AiInsightsPanel
+              spends={spends}
+              baseCurrency={baseCurrency}
+              monthlyBudget={monthlyBudget}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              onOpenBudgetSettings={openBudgetModal}
+              onAddExpense={() => navigateTo('add')}
+            />
           ) : (
             /* Profile & Preferences Tab */
             <div className="space-y-5 max-w-2xl">
